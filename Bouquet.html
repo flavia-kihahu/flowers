@@ -23,10 +23,10 @@
 <body>
 <section class="stage"><canvas id="lilies"></canvas></section>
 <section class="stage"><canvas id="sunflowers"></canvas></section>
+<section class="stage"><canvas id="wild"></canvas></section>
 <div class="hint">Drag to turn · Scroll or pinch to zoom · Space to pause</div>
 
 <script>
-// Seeded random so each bouquet is identical on every load.
 let _s = 20261203;
 function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
 const rnd = (a, b) => a + rand() * (b - a);
@@ -40,8 +40,6 @@ const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
-// Scene buffers. Builders write into these; build() swaps in fresh arrays per bouquet.
-// Vertex layout (8 floats): x y z | r g b | size | seed
 let PTS = [], LNS = [];
 function pt(p, c, size) { PTS.push(p[0], p[1], p[2], c[0], c[1], c[2], size, rand()); }
 function line(a, b, c) { LNS.push(a[0], a[1], a[2], c[0], c[1], c[2], 0.01, rand(), b[0], b[1], b[2], c[0], c[1], c[2], 0.01, rand()); }
@@ -55,7 +53,6 @@ function basis(F) {
 }
 const toWorld = (B, c, p) => add(c, add(add(scale(B.X, p[0]), scale(B.Y, p[1])), scale(B.F, p[2])));
 
-// ---------- Lily parts ----------
 const PETAL_DARK = [0.55, 0.04, 0.2], PETAL = [0.88, 0.1, 0.36], PETAL_LIGHT = [0.98, 0.45, 0.6];
 const EDGE = [0.98, 0.85, 0.92], SPECK = [0.38, 0.02, 0.14], SPECK_HI = [1.0, 0.4, 0.62];
 const STAMEN = [0.78, 0.86, 0.32], ANTHER = [0.95, 0.5, 0.15], THROAT = [0.9, 0.82, 0.3];
@@ -75,7 +72,6 @@ function backColor(u, v, av) {
   return mix(c, EDGE, smooth(0.85, 1.0, av) * 0.6);
 }
 
-// Stargazer lily: six petals whose tips curl inward, both surfaces, edge hairs, speckles, stamens.
 function lily(center, facing, L) {
   const B = basis(facing);
   const GU = 30, GV = 14;
@@ -128,7 +124,6 @@ function lily(center, facing, L) {
   }
 }
 
-// Baby's breath: tiny white flowers in a loose cloud around a head.
 function breath(center, R, n) {
   for (let i = 0; i < n; i++) {
     const u = rnd(-1, 1), a = rnd(0, Math.PI * 2), k = Math.sqrt(1 - u * u);
@@ -138,7 +133,6 @@ function breath(center, R, n) {
   }
 }
 
-// Closed bud: pale yellow-green fading to pink at the tip.
 function bud(base, dir, L) {
   const B = basis(dir);
   for (let i = 0; i < 900; i++) {
@@ -149,7 +143,6 @@ function bud(base, dir, L) {
   }
 }
 
-// Stem: dense green cord bending from a head down to the base.
 function stem(a, b, rad) {
   const ctrl = add(scale(add(a, b), 0.5), [0, 0.2, 0]);
   for (let i = 0; i < 600; i++) {
@@ -160,7 +153,6 @@ function stem(a, b, rad) {
   }
 }
 
-// Bottom: green stems gathered into a bundle, wrapped in a spiral of paper, tied with ribbon.
 function wrapStems(base) {
   for (let i = 0; i < 1500; i++) {
     const s = rand(), a = rnd(0, Math.PI * 2), r = 0.015 + 0.07 * s;
@@ -185,11 +177,9 @@ function wrapStems(base) {
   }
 }
 
-// ---------- Sunflower parts ----------
-// Sunflower head: golden ray petals around a dark seed disk, with green bracts behind.
 function sunflower(center, facing, Rd) {
   const B = basis(facing);
-  for (let i = 0; i < 500; i++) {                       // green bracts behind the head
+  for (let i = 0; i < 500; i++) {
     const f = Math.sqrt(rand()), a = rnd(0, Math.PI * 2);
     const r = Rd * 1.05 * f;
     pt(toWorld(B, center, [Math.cos(a) * r, Math.sin(a) * r, -Rd * 0.15 - Rd * 0.1 * f]),
@@ -207,26 +197,24 @@ function sunflower(center, facing, Rd) {
       for (let j = 0; j <= GV; j++) {
         const v = -1 + (2 * j) / GV, av = Math.abs(v);
         let c = mix([1.0, 0.72, 0.08], [1.0, 0.85, 0.3], smooth(0.3, 1.0, u) * 0.6);
-        if (av < 0.1) c = [0.85, 0.45, 0.02];                    // midrib
-        if (av > 0.85) c = mix(c, [1.0, 0.92, 0.45], 0.5);       // lighter edge
+        if (av < 0.1) c = [0.85, 0.45, 0.02];
+        if (av > 0.85) c = mix(c, [1.0, 0.92, 0.45], 0.5);
         pt(toWorld(B, center, [dx * d + px * wv * v, dy * d + py * wv * v, z]),
            shade(c, rnd(0.8, 1.1)), Rd * 0.1);
       }
     }
   }
-  const NF = 500;                                        // seed disk on a golden spiral
+  const NF = 500;
   for (let i = 0; i < NF; i++) {
     const f = (i + 0.5) / NF, r = Rd * 0.8 * Math.sqrt(f), th = i * GOLDEN;
     const cx = r * Math.cos(th), cy = r * Math.sin(th), cz = Rd * 0.12 * (1 - f * f);
-    const c = mix([0.2, 0.1, 0.03], [0.5, 0.25, 0.05], smooth(0.5, 1.0, f));
+    const c = mix([0.003, 0.002, 0.001], [0.025, 0.018, 0.009], smooth(0.5, 1.0, f));
     for (let k = 0; k < 3; k++) {
       const a = rnd(0, Math.PI * 2), q = rnd(0, Rd * 0.03);
-      pt(toWorld(B, center, [cx + Math.cos(a) * q, cy + Math.sin(a) * q, cz]), shade(c, rnd(0.8, 1.15)), Rd * 0.05);
+      pt(toWorld(B, center, [cx + Math.cos(a) * q, cy + Math.sin(a) * q, cz]), shade(c, rnd(0.82, 1.02)), Rd * 0.055);
     }
   }
 }
-
-// ---------- Bouquets ----------
 function buildLilies() {
   const base = [0, -0.95, 0], core = [0, 0.2, 0];
   const N = 48;
@@ -272,6 +260,94 @@ function buildSunflowers() {
   }
   wrapStems(base);
 }
+const FRANGIPANI_CREAM = [0.94, 0.95, 0.94];
+const FRANGIPANI_WHITE = [1.0, 1.0, 0.99];
+const FRANGIPANI_PINK = [0.98, 0.98, 0.97];
+const FRANGIPANI_YELLOW = [1.0, 0.68, 0.12];
+
+function frangipani(center, facing, R, tint) {
+  const B = basis(facing);
+  const petalTint = tint || FRANGIPANI_WHITE;
+  for (let k = 0; k < 5; k++) {
+    const th = k * Math.PI * 2 / 5 + 0.22;
+    const dx = Math.cos(th), dy = Math.sin(th), px = -dy, py = dx;
+    const len = R * 1.02, wmax = R * 0.47;
+    for (let i = 0; i <= 48; i++) {
+      const u = i / 48;
+      const d = R * 0.10 + len * u;
+      const profile = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.78)), 0.58);
+      const half = wmax * profile * (0.72 + 0.28 * u);
+      for (let j = 0; j <= 28; j++) {
+        const v = -1 + j / 14, edge = Math.abs(v);
+        const curl = R * (0.10 * u * u + 0.10 * edge * edge * Math.sin(Math.PI * u));
+        const twist = R * 0.035 * Math.sin(u * Math.PI * 1.2 + k * 0.5);
+        const local = [dx * d + px * half * v, dy * d + py * half * v, curl + twist];
+        let c = [1.0, 1.0, 1.0];
+        c = mix(c, [0.985, 0.99, 0.985], smooth(0.82, 1.0, edge) * 0.12);
+        pt(toWorld(B, center, local), shade(c, rnd(0.985, 1.0)), R * 0.15);
+      }
+    }
+    for (let q = 2; q < 20; q++) {
+      const u = q / 24, d = R * 0.10 + len * u;
+      pt(toWorld(B, center, [dx * d, dy * d, R * (0.10 * u * u + 0.035)]),
+         shade(mix(FRANGIPANI_CREAM, FRANGIPANI_WHITE, 0.82), 0.98), R * 0.018);
+    }
+  }
+   for (let i = 0; i < 110; i++) {
+    const a = i * GOLDEN, r = R * (0.035 + 0.19 * Math.sqrt(i / 110));
+    const c = mix(FRANGIPANI_YELLOW, [1.0, 0.83, 0.32], rand());
+    pt(toWorld(B, center, [r * Math.cos(a), r * Math.sin(a), R * (0.10 + 0.025 * Math.cos(a * 3))]),
+       shade(c, rnd(0.88, 1.1)), R * 0.035);
+  }
+}
+
+function frangipaniLeaf(base, direction, length, width) {
+  const B = basis(direction);
+  for (let i = 0; i <= 32; i++) {
+    const u = i / 24, half = width * Math.pow(Math.sin(Math.PI * u), 0.72);
+    for (let j = -4; j <= 4; j++) {
+      const v = j / 4;
+      const p = [length * u, half * v, length * (0.13 * Math.sin(Math.PI * u) + 0.035 * u) * (1 - Math.abs(v) * 0.28)];
+      const c = mix([0.035, 0.20, 0.075], [0.28, 0.48, 0.19], 0.58 + 0.3 * (1 - Math.abs(v)));
+      pt(toWorld(B, base, p), shade(c, rnd(0.88, 1.1)), 0.027);
+    }
+  }
+  line(toWorld(B, base, [0, 0, 0]), toWorld(B, base, [length, 0, length * 0.035]), [0.42, 0.60, 0.25]);
+}
+
+function buildFrangipani() {
+  const base = [0, -0.95, 0], core = [0, 0.20, 0];
+  const tints = [
+    [1.0, 1.0, 0.99], [1.0, 1.0, 0.99], [1.0, 1.0, 0.99],
+    [1.0, 1.0, 0.99], [1.0, 1.0, 0.99]
+  ];
+  const N = 23;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N, phi = 0.24 + t * 1.98, th = i * GOLDEN;
+    const R = 0.67 + rnd(-0.05, 0.05);
+    const head = [
+      core[0] + R * Math.sin(phi) * Math.cos(th),
+      core[1] + R * Math.cos(phi) * 0.93,
+      core[2] + R * Math.sin(phi) * Math.sin(th) * 0.9
+    ];
+    const outward = norm(add(head, scale(core, -1)));
+    const facing = norm(add(outward, [0, 0.30, 0]));
+    stem(head, base, 0.009);
+    frangipani(head, facing, rnd(0.23, 0.28), tints[i % tints.length]);
+    if (i % 2 === 0) {
+      const side = i % 4 === 0 ? -1 : 1;
+      const leafBase = add(scale(head, 0.60), scale(base, 0.40));
+      frangipaniLeaf(leafBase, norm([side * 0.82, 0.22, (i % 3 - 1) * 0.48]), rnd(0.32, 0.42), 0.105);
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    const th = i * GOLDEN + 0.5;
+    const p = [0.38 * Math.cos(th), 0.74 + 0.06 * (i % 2), 0.38 * Math.sin(th)];
+    stem(p, base, 0.007);
+    bud(p, norm(add(p, [0, 0.4, 0])), 0.11);
+  }
+  wrapStems(base);
+}
 
 // ---------- WebGL ----------
 const VS = `
@@ -299,8 +375,6 @@ void main(){
 
 function rotX(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, s, 0, -s, c]; }
 function rotY(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 1, 0, s, 0, c]; }
-
-// One renderer per canvas: its own WebGL context, buffers, zoom, and drag state.
 function makeRenderer(canvas, scene) {
   const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
   const sh = (type, src) => {
@@ -393,6 +467,7 @@ function makeRenderer(canvas, scene) {
 const renderers = [
   makeRenderer(document.getElementById('lilies'), build(buildLilies)),
   makeRenderer(document.getElementById('sunflowers'), build(buildSunflowers)),
+  makeRenderer(document.getElementById('wild'), build(buildFrangipani)),
 ];
 
 let paused = false, t = 0, last = performance.now();
