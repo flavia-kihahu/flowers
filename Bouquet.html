@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floral Bouquets</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; background: #0b0a10; }
+  body { display: flex; height: 100vh; }
+  .stage { position: relative; flex: 1; height: 100vh; min-width: 0; border-right: 1px solid rgba(255,255,255,0.06); }
+  .stage:last-of-type { border-right: none; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; height: auto; }
+    .stage { width: 100%; height: 60vh; min-height: 360px; border-right: none; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  .stage canvas:active { cursor: grabbing; }
+  .hint { position: fixed; left: 16px; bottom: 12px; font: 11px system-ui, sans-serif; letter-spacing: .2em;
+          text-transform: uppercase; color: #b9a7b0; opacity: .6; pointer-events: none; z-index: 1; }
+</style>
+</head>
+<body>
+<section class="stage"><canvas id="lilies"></canvas></section>
+<section class="stage"><canvas id="sunflowers"></canvas></section>
+<div class="hint">Drag to turn · Scroll or pinch to zoom · Space to pause</div>
+
+<script>
+// Seeded random so each bouquet is identical on every load.
+let _s = 20261203;
+function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const shade = (c, s) => [clamp(c[0] * s, 0, 1), clamp(c[1] * s, 0, 1), clamp(c[2] * s, 0, 1)];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+// Scene buffers. Builders write into these; build() swaps in fresh arrays per bouquet.
+// Vertex layout (8 floats): x y z | r g b | size | seed
+let PTS = [], LNS = [];
+function pt(p, c, size) { PTS.push(p[0], p[1], p[2], c[0], c[1], c[2], size, rand()); }
+function line(a, b, c) { LNS.push(a[0], a[1], a[2], c[0], c[1], c[2], 0.01, rand(), b[0], b[1], b[2], c[0], c[1], c[2], 0.01, rand()); }
+function build(fn) { PTS = []; LNS = []; fn(); return { pts: PTS, lns: LNS }; }
+
+function basis(F) {
+  F = norm(F);
+  const up = Math.abs(F[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const X = norm(cross(up, F)), Y = cross(F, X);
+  return { X, Y, F };
+}
+const toWorld = (B, c, p) => add(c, add(add(scale(B.X, p[0]), scale(B.Y, p[1])), scale(B.F, p[2])));
+
+// ---------- Lily parts ----------
+const PETAL_DARK = [0.55, 0.04, 0.2], PETAL = [0.88, 0.1, 0.36], PETAL_LIGHT = [0.98, 0.45, 0.6];
+const EDGE = [0.98, 0.85, 0.92], SPECK = [0.38, 0.02, 0.14], SPECK_HI = [1.0, 0.4, 0.62];
+const STAMEN = [0.78, 0.86, 0.32], ANTHER = [0.95, 0.5, 0.15], THROAT = [0.9, 0.82, 0.3];
+
+function petalColor(u, v, av) {
+  let c = mix(PETAL_DARK, PETAL, smooth(0.05, 0.4, u));
+  c = mix(c, PETAL_LIGHT, smooth(0.5, 1.0, u) * 0.35);
+  if (av < 0.1) c = mix(c, PETAL_DARK, 0.6);
+  if (Math.abs(Math.sin(v * 9.0 + u * 3.0)) > 0.93) c = mix(c, PETAL_DARK, 0.35);
+  return mix(c, EDGE, smooth(0.82, 1.0, av) * 0.9);
+}
+function backColor(u, v, av) {
+  let c = mix([0.6, 0.5, 0.45], [0.96, 0.72, 0.8], smooth(0.15, 1.0, u));
+  c = mix(c, [0.5, 0.68, 0.4], smooth(0.4, 0.0, u) * 0.6);
+  if (av < 0.07) c = [0.6, 0.78, 0.45];
+  else if (Math.abs(Math.sin(v * 7.0)) > 0.95) c = mix(c, [0.8, 0.3, 0.45], 0.3);
+  return mix(c, EDGE, smooth(0.85, 1.0, av) * 0.6);
+}
+
+// Stargazer lily: six petals whose tips curl inward, both surfaces, edge hairs, speckles, stamens.
+function lily(center, facing, L) {
+  const B = basis(facing);
+  const GU = 30, GV = 14;
+  for (let k = 0; k < 6; k++) {
+    const th = (k / 6) * Math.PI * 2 + rnd(-0.08, 0.08);
+    const dx = Math.cos(th), dy = Math.sin(th), px = -dy, py = dx;
+    const curl = rnd(0.15, 0.25), wf = rnd(0.9, 1.1);
+    for (let i = 0; i <= GU; i++) {
+      const u = i / GU;
+      const wv = wf * L * 0.2 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 1.15);
+      const d = L * u * (1 - 0.2 * u), back = L * curl * u * u;
+      for (let j = 0; j <= GV; j++) {
+        const v = -1 + (2 * j) / GV, av = Math.abs(v);
+        const lat = wv * v;
+        const local = [dx * d + px * lat, dy * d + py * lat, back + L * 0.03 * av * av];
+        const th2 = L * 0.02;
+        pt(toWorld(B, center, [local[0], local[1], local[2] + th2]),
+           shade(petalColor(u, v, av), rnd(0.8, 1.12)), L * 0.045);
+        pt(toWorld(B, center, [local[0], local[1], local[2] - th2]),
+           shade(backColor(u, v, av), rnd(0.85, 1.1)), L * 0.045);
+        if (av > 0.9 && u > 0.15 && rand() < 0.3) {
+          const out = [dx + rnd(-0.4, 0.4), dy + rnd(-0.4, 0.4), rnd(-0.2, 0.2)];
+          const tip = toWorld(B, center, local);
+          const dirW = add(add(scale(B.X, out[0]), scale(B.Y, out[1])), scale(B.F, out[2]));
+          line(tip, add(tip, scale(norm(dirW), L * rnd(0.06, 0.12))), [0.95, 0.92, 0.96]);
+        }
+      }
+    }
+    for (let s = 0; s < 200; s++) {
+      const u = Math.pow(rand(), 0.8), v = rnd(-1, 1), av = Math.abs(v);
+      const wv = L * 0.2 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 1.15) * v;
+      const local = [dx * L * u * (1 - 0.2 * u) + px * wv, dy * L * u * (1 - 0.2 * u) + py * wv, L * curl * u * u];
+      const r = rand();
+      const c = r < 0.6 ? SPECK : r < 0.7 ? SPECK_HI : petalColor(u, v, av);
+      pt(toWorld(B, center, local), shade(c, rnd(0.85, 1.1)), L * 0.03);
+    }
+    const sa = th + Math.PI / 6;
+    const tipL = [Math.cos(sa) * L * 0.9, Math.sin(sa) * L * 0.9, -L * 0.12];
+    line(toWorld(B, center, [0, 0, L * 0.02]), toWorld(B, center, tipL), STAMEN);
+    for (let a = 0; a < 14; a++) {
+      const q = tipL.map(x => x + rnd(-0.02, 0.02) * L);
+      pt(toWorld(B, center, q), shade(ANTHER, rnd(0.8, 1.1)), L * 0.05);
+    }
+  }
+  line(toWorld(B, center, [0, 0, 0]), toWorld(B, center, [L * 0.05, L * 0.15, -L * 0.2]), [0.7, 0.8, 0.3]);
+  for (let s = 0; s < 150; s++) {
+    const a = rnd(0, Math.PI * 2), r = L * 0.13 * Math.sqrt(rand());
+    const c = rand() < 0.5 ? THROAT : SPECK;
+    pt(toWorld(B, center, [Math.cos(a) * r, Math.sin(a) * r, L * 0.02]), shade(c, rnd(0.8, 1.1)), L * 0.03);
+  }
+}
+
+// Baby's breath: tiny white flowers in a loose cloud around a head.
+function breath(center, R, n) {
+  for (let i = 0; i < n; i++) {
+    const u = rnd(-1, 1), a = rnd(0, Math.PI * 2), k = Math.sqrt(1 - u * u);
+    const r = R * rnd(0.8, 1.3);
+    pt([center[0] + k * Math.cos(a) * r, center[1] + u * r * 0.8, center[2] + k * Math.sin(a) * r],
+       shade([0.97, 0.97, 0.94], rnd(0.8, 1.05)), 0.012);
+  }
+}
+
+// Closed bud: pale yellow-green fading to pink at the tip.
+function bud(base, dir, L) {
+  const B = basis(dir);
+  for (let i = 0; i < 900; i++) {
+    const s = rand(), th = rnd(0, Math.PI * 2);
+    const r = L * 0.22 * Math.sin(Math.PI * Math.pow(s, 0.7));
+    const c = mix([0.7, 0.78, 0.35], [0.95, 0.45, 0.6], smooth(0.6, 1, s) * rand());
+    pt(toWorld(B, base, [Math.cos(th) * r, Math.sin(th) * r, s * L]), shade(c, rnd(0.8, 1.1)), L * 0.05);
+  }
+}
+
+// Stem: dense green cord bending from a head down to the base.
+function stem(a, b, rad) {
+  const ctrl = add(scale(add(a, b), 0.5), [0, 0.2, 0]);
+  for (let i = 0; i < 600; i++) {
+    const t = rand(), m = 1 - t;
+    const p = [0, 1, 2].map(q => m * m * a[q] + 2 * m * t * ctrl[q] + t * t * b[q]);
+    const th = rnd(0, Math.PI * 2);
+    pt([p[0] + Math.cos(th) * rad, p[1], p[2] + Math.sin(th) * rad], shade([0.2, 0.45, 0.16], rnd(0.7, 1.15)), 0.02);
+  }
+}
+
+// Bottom: green stems gathered into a bundle, wrapped in a spiral of paper, tied with ribbon.
+function wrapStems(base) {
+  for (let i = 0; i < 1500; i++) {
+    const s = rand(), a = rnd(0, Math.PI * 2), r = 0.015 + 0.07 * s;
+    pt([base[0] + Math.cos(a) * r, base[1] + s * 0.5, base[2] + Math.sin(a) * r],
+       shade([0.2, 0.45, 0.16], rnd(0.7, 1.15)), 0.02);
+  }
+  const radiusAt = s => 0.06 + 0.07 * s;
+  for (let i = 0; i < 2400; i++) {
+    const s = rand(), a = s * Math.PI * 2 * 6 + rnd(-0.1, 0.1);
+    const r = radiusAt(s) * (1 + rnd(-0.04, 0.04));
+    const c = mix([0.98, 0.93, 0.92], [0.9, 0.7, 0.75], 0.3 * rand());
+    pt([Math.cos(a) * r, base[1] + 0.05 + s * 0.4, Math.sin(a) * r], shade(c, rnd(0.8, 1.05)), 0.02);
+  }
+  const tieY = base[1] + 0.45, tieR = radiusAt(1) + 0.01;
+  for (let i = 0; i < 300; i++) {
+    const a = rnd(0, Math.PI * 2);
+    pt([Math.cos(a) * tieR, tieY + rnd(-0.01, 0.01), Math.sin(a) * tieR], [0.95, 0.7, 0.78], 0.02);
+  }
+  for (const side of [-1, 1]) for (let i = 0; i < 150; i++) {
+    const t = rand();
+    pt([0.03 * side + side * 0.05 * t, tieY - 0.2 * t, tieR + 0.02 * t], shade([0.98, 0.78, 0.84], rnd(0.8, 1.05)), 0.02);
+  }
+}
+
+// ---------- Sunflower parts ----------
+// Sunflower head: golden ray petals around a dark seed disk, with green bracts behind.
+function sunflower(center, facing, Rd) {
+  const B = basis(facing);
+  for (let i = 0; i < 500; i++) {                       // green bracts behind the head
+    const f = Math.sqrt(rand()), a = rnd(0, Math.PI * 2);
+    const r = Rd * 1.05 * f;
+    pt(toWorld(B, center, [Math.cos(a) * r, Math.sin(a) * r, -Rd * 0.15 - Rd * 0.1 * f]),
+       shade([0.2, 0.42, 0.12], rnd(0.7, 1.1)), Rd * 0.08);
+  }
+  const NP = 26, GU = 20, GV = 10;
+  for (let k = 0; k < NP; k++) {                        // ray petals
+    const th = (k / NP) * Math.PI * 2 + rnd(-0.05, 0.05);
+    const dx = Math.cos(th), dy = Math.sin(th), px = -dy, py = dx;
+    const len = Rd * rnd(1.7, 2.0), wmax = Rd * rnd(0.22, 0.28);
+    for (let i = 0; i <= GU; i++) {
+      const u = i / GU;
+      const wv = wmax * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.8)), 0.9);
+      const d = Rd * 0.8 + len * u, z = Rd * 0.05 * Math.sin(Math.PI * u);
+      for (let j = 0; j <= GV; j++) {
+        const v = -1 + (2 * j) / GV, av = Math.abs(v);
+        let c = mix([1.0, 0.72, 0.08], [1.0, 0.85, 0.3], smooth(0.3, 1.0, u) * 0.6);
+        if (av < 0.1) c = [0.85, 0.45, 0.02];                    // midrib
+        if (av > 0.85) c = mix(c, [1.0, 0.92, 0.45], 0.5);       // lighter edge
+        pt(toWorld(B, center, [dx * d + px * wv * v, dy * d + py * wv * v, z]),
+           shade(c, rnd(0.8, 1.1)), Rd * 0.1);
+      }
+    }
+  }
+  const NF = 500;                                        // seed disk on a golden spiral
+  for (let i = 0; i < NF; i++) {
+    const f = (i + 0.5) / NF, r = Rd * 0.8 * Math.sqrt(f), th = i * GOLDEN;
+    const cx = r * Math.cos(th), cy = r * Math.sin(th), cz = Rd * 0.12 * (1 - f * f);
+    const c = mix([0.2, 0.1, 0.03], [0.5, 0.25, 0.05], smooth(0.5, 1.0, f));
+    for (let k = 0; k < 3; k++) {
+      const a = rnd(0, Math.PI * 2), q = rnd(0, Rd * 0.03);
+      pt(toWorld(B, center, [cx + Math.cos(a) * q, cy + Math.sin(a) * q, cz]), shade(c, rnd(0.8, 1.15)), Rd * 0.05);
+    }
+  }
+}
+
+// ---------- Bouquets ----------
+function buildLilies() {
+  const base = [0, -0.95, 0], core = [0, 0.2, 0];
+  const N = 48;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N;
+    const phi = 0.2 + t * 2.1, th = i * GOLDEN;
+    const R = 0.6 + rnd(-0.06, 0.06);
+    const head = [
+      core[0] + R * Math.sin(phi) * Math.cos(th),
+      core[1] + R * Math.cos(phi) * 0.95,
+      core[2] + R * Math.sin(phi) * Math.sin(th) * 0.9,
+    ];
+    const outward = norm(add(head, scale(core, -1)));
+    const facing = norm(add(outward, [0, 0.25, 0]));
+    stem(head, base, 0.008);
+    lily(head, facing, rnd(0.26, 0.32));
+    breath(head, 0.28, 160);
+  }
+  for (let i = 0; i < 6; i++) {
+    const th = i * GOLDEN + 0.7, phi = 0.4 + i * 0.13;
+    const p = [core[0] + 0.5 * Math.sin(phi) * Math.cos(th), core[1] + 0.5 * Math.cos(phi) * 0.95, core[2] + 0.5 * Math.sin(phi) * Math.sin(th)];
+    stem(p, base, 0.006);
+    bud(p, norm(add(p, [0, 0.4, 0])), 0.1);
+  }
+  wrapStems(base);
+}
+
+function buildSunflowers() {
+  const base = [0, -0.95, 0], core = [0, 0.25, 0];
+  const N = 14;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N;
+    const phi = 0.3 + t * 1.9, th = i * GOLDEN;
+    const R = 0.7 + rnd(-0.05, 0.05);
+    const head = [
+      core[0] + R * Math.sin(phi) * Math.cos(th),
+      core[1] + R * Math.cos(phi) * 0.95,
+      core[2] + R * Math.sin(phi) * Math.sin(th) * 0.9,
+    ];
+    const facing = norm(add(norm(add(head, scale(core, -1))), [0, 0.2, 0]));
+    stem(head, base, 0.014);
+    sunflower(head, facing, rnd(0.22, 0.26));
+  }
+  wrapStems(base);
+}
+
+// ---------- WebGL ----------
+const VS = `
+attribute vec3 aPos; attribute vec3 aCol; attribute float aSize; attribute float aSeed;
+uniform mat3 uRx, uRy; uniform float uT, uF, uAsp, uPs, uDist;
+varying vec3 vCol;
+void main(){
+  vec3 p = aPos;
+  p += 0.006 * vec3(sin(uT*1.3 + aSeed*6.28 + p.y*2.0), cos(uT*1.1 + aSeed*5.0), sin(uT*0.9 + p.x*2.0));
+  vec3 q = uRx * (uRy * p);
+  float w = uDist - q.z;
+  gl_Position = vec4(q.x*uF/uAsp, q.y*uF, -q.z*0.1, w);
+  gl_PointSize = uPs * aSize / w;
+  vCol = aCol;
+}`;
+const FS = `
+precision mediump float; varying vec3 vCol; uniform float uMode;
+void main(){
+  if (uMode < 0.5) {
+    vec2 d = gl_PointCoord - 0.5;
+    if (dot(d, d) > 0.25) discard;
+  }
+  gl_FragColor = vec4(vCol, 1.0);
+}`;
+
+function rotX(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, s, 0, -s, c]; }
+function rotY(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 1, 0, s, 0, c]; }
+
+// One renderer per canvas: its own WebGL context, buffers, zoom, and drag state.
+function makeRenderer(canvas, scene) {
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const A = {}; for (const n of ['aPos', 'aCol', 'aSize', 'aSeed']) A[n] = gl.getAttribLocation(prog, n);
+  const U = {}; for (const n of ['uRx', 'uRy', 'uT', 'uF', 'uAsp', 'uPs', 'uDist', 'uMode']) U[n] = gl.getUniformLocation(prog, n);
+
+  const upload = arr => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    return { b, n: arr.length / 8 };
+  };
+  const pointsBuf = upload(scene.pts), linesBuf = upload(scene.lns);
+  const bind = o => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, o.b);
+    const S = 32;
+    gl.enableVertexAttribArray(A.aPos); gl.vertexAttribPointer(A.aPos, 3, gl.FLOAT, false, S, 0);
+    gl.enableVertexAttribArray(A.aCol); gl.vertexAttribPointer(A.aCol, 3, gl.FLOAT, false, S, 12);
+    gl.enableVertexAttribArray(A.aSize); gl.vertexAttribPointer(A.aSize, 1, gl.FLOAT, false, S, 24);
+    gl.enableVertexAttribArray(A.aSeed); gl.vertexAttribPointer(A.aSeed, 1, gl.FLOAT, false, S, 28);
+  };
+
+  const st = { yaw: 0, pitch: 0.1, dist: 4.2, dragging: false, lastX: 0, lastY: 0, pinchPrev: 0 };
+  const pointers = new Map();
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  addEventListener('resize', resize); resize();
+
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    st.dragging = true; st.lastX = e.clientX; st.lastY = e.clientY;
+  });
+  const endPointer = e => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) st.dragging = false;
+    st.pinchPrev = 0;
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('pointermove', e => {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (st.pinchPrev) st.dist = clamp(st.dist * (st.pinchPrev / d), 1.3, 6);
+      st.pinchPrev = d;
+      return;
+    }
+    if (!st.dragging) return;
+    st.yaw += (e.clientX - st.lastX) * 0.01;
+    st.pitch = clamp(st.pitch + (e.clientY - st.lastY) * 0.005, -0.6, 0.6);
+    st.lastX = e.clientX; st.lastY = e.clientY;
+  });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    st.dist = clamp(st.dist * (1 + e.deltaY * 0.001), 1.3, 6);
+  }, { passive: false });
+
+  function draw(t, dt, paused) {
+    if (!paused && !st.dragging && st.dist > 3.2) st.yaw += dt * 0.12;
+    gl.clearColor(0.04, 0.035, 0.06, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    gl.uniformMatrix3fv(U.uRx, false, rotX(st.pitch));
+    gl.uniformMatrix3fv(U.uRy, false, rotY(st.yaw));
+    gl.uniform1f(U.uT, t);
+    gl.uniform1f(U.uAsp, canvas.width / canvas.height);
+    gl.uniform1f(U.uF, 1.4);
+    gl.uniform1f(U.uDist, st.dist);
+    gl.uniform1f(U.uPs, canvas.height * 0.55);
+    gl.uniform1f(U.uMode, 0);
+    bind(pointsBuf); gl.drawArrays(gl.POINTS, 0, pointsBuf.n);
+    gl.uniform1f(U.uMode, 1);
+    bind(linesBuf); gl.drawArrays(gl.LINES, 0, linesBuf.n);
+  }
+  return { draw };
+}
+
+const renderers = [
+  makeRenderer(document.getElementById('lilies'), build(buildLilies)),
+  makeRenderer(document.getElementById('sunflowers'), build(buildSunflowers)),
+];
+
+let paused = false, t = 0, last = performance.now();
+addEventListener('keydown', e => { if (e.key === ' ') { paused = !paused; e.preventDefault(); } });
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) t += dt;
+  for (const r of renderers) r.draw(t, dt, paused);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
